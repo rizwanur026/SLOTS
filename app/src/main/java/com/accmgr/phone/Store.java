@@ -58,6 +58,14 @@ final class Store {
         return f;
     }
 
+    static File pinsDir(Context c) {
+        File f = new File(c.getFilesDir(), "pins");
+        f.mkdirs();
+        return f;
+    }
+
+    static File pinsFile(Context c, String id) { return new File(pinsDir(c), id + ".json"); }
+
     static File sessionFile(Context c, String id) { return new File(sessions(c), id + ".zip"); }
 
     static File histFile(Context c, String id) { return new File(histDir(c), id + ".json"); }
@@ -170,6 +178,7 @@ final class Store {
             saveAccounts(c, keep);
             sessionFile(c, id).delete();
             histFile(c, id).delete();
+            pinsFile(c, id).delete();
         }
     }
 
@@ -181,6 +190,7 @@ final class Store {
             new File(c.getFilesDir(), "accounts.bak").delete();
             deleteRec(sessions(c));
             deleteRec(histDir(c));
+            deleteRec(pinsDir(c));
             wipeWeb(c);
             c.getSharedPreferences("cfg", Context.MODE_PRIVATE).edit()
                     .remove("pending_id").remove("pending_name").commit();
@@ -357,6 +367,26 @@ final class Store {
         return u;
     }
 
+    // ---------- pinned sites (per account) ----------
+    static List<JSONObject> pins(Context c, String id) {
+        List<JSONObject> out = new ArrayList<>();
+        try {
+            File f = pinsFile(c, id);
+            if (f.exists()) out = load(f);
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    static void savePins(Context c, String id, List<JSONObject> l) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (JSONObject o : l) arr.put(o);
+            writeText(pinsFile(c, id), arr.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
     // ---------- browsing history ----------
     static List<JSONObject> history(Context c, String id) {
         List<JSONObject> out = new ArrayList<>();
@@ -431,6 +461,7 @@ final class Store {
                 if (!validId(id)) continue;
                 putFile(z, "sessions/" + id + ".zip", sessionFile(c, id));
                 putFile(z, "history/" + id + ".json", histFile(c, id));
+                putFile(z, "pins/" + id + ".json", pinsFile(c, id));
             }
         } finally {
             z.close();
@@ -462,7 +493,8 @@ final class Store {
     private static boolean allowedEntry(String n) {
         return n.equals("accounts.json") || n.equals("meta.json")
                 || n.matches("sessions/[A-Za-z0-9_\\-]{1,64}\\.zip")
-                || n.matches("history/[A-Za-z0-9_\\-]{1,64}\\.json");
+                || n.matches("history/[A-Za-z0-9_\\-]{1,64}\\.json")
+                || n.matches("pins/[A-Za-z0-9_\\-]{1,64}\\.json");
     }
 
     /** Returns how many accounts were restored. */
@@ -520,6 +552,7 @@ final class Store {
                     if (!validId(id) || name.isEmpty()) continue;
                     move(new File(tmp, "sessions/" + id + ".zip"), sessionFile(c, id));
                     move(new File(tmp, "history/" + id + ".json"), histFile(c, id));
+                    move(new File(tmp, "pins/" + id + ".json"), pinsFile(c, id));
                     JSONObject n = new JSONObject();
                     n.put("id", id);
                     n.put("name", name);

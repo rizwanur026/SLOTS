@@ -53,12 +53,17 @@ public class BrowserActivity extends Activity {
     private static class Tab {
         WebView web;
         String title = "New tab";
+        String pinUrl;      // set when this tab belongs to a pinned site
+        Bitmap icon;
     }
 
     private final List<Tab> tabs = new ArrayList<>();
     private Tab cur;
     private FrameLayout content;
-    private LinearLayout tabRow;
+    private LinearLayout tabRow, pinRow;
+    private HorizontalScrollView pinScroll;
+    private ImageView pinBtn;
+    private List<JSONObject> pins = new ArrayList<>();
     private EditText url;
     private ProgressBar progress;
     private boolean closing = false;
@@ -74,6 +79,7 @@ public class BrowserActivity extends Activity {
         accName = getIntent().getStringExtra("name");
         String email = getIntent().getStringExtra("email");
         saveHistory = getIntent().getBooleanExtra("history", true) && Store.validId(accId);
+        if (Store.validId(accId)) pins = Store.pins(this, accId);
 
         getWindow().setStatusBarColor(Ui.PANEL);
         getWindow().setNavigationBarColor(Ui.BG);
@@ -112,6 +118,14 @@ public class BrowserActivity extends Activity {
         acc.addView(close);
         top.addView(acc, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
 
+        // ----- pinned sites -----
+        pinScroll = new HorizontalScrollView(this);
+        pinScroll.setHorizontalScrollBarEnabled(false);
+        pinRow = new LinearLayout(this);
+        pinScroll.addView(pinRow);
+        pinScroll.setVisibility(View.GONE);
+        top.addView(pinScroll, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
+
         // ----- tabs -----
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -133,6 +147,8 @@ public class BrowserActivity extends Activity {
         url.setSelectAllOnFocus(true);
         url.setTextSize(14);
         bar.addView(url, Ui.lp(this, 0, -2, 1f, 0, 0, 8, 0));
+        pinBtn = Ui.iconButton(this, R.drawable.ic_pin, 42);
+        bar.addView(pinBtn, Ui.lp(this, dp(42), dp(42), 0f, 0, 0, 8, 0));
         ImageView go = Ui.iconButton(this, R.drawable.ic_forward, 42);
         bar.addView(go);
         top.addView(bar);
@@ -152,6 +168,7 @@ public class BrowserActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
 
         go.setOnClickListener(v -> goUrl());
+        pinBtn.setOnClickListener(v -> togglePin());
         close.setOnClickListener(v -> closeAndSave());
         hist.setOnClickListener(v -> {
             if (!saveHistory) {
@@ -182,8 +199,11 @@ public class BrowserActivity extends Activity {
     }
 
     // ---------- tabs ----------
-    private Tab newTab(String firstUrl, boolean select) {
+    private Tab newTab(String firstUrl, boolean select) { return newTab(firstUrl, select, null); }
+
+    private Tab newTab(String firstUrl, boolean select, String pinUrl) {
         final Tab t = new Tab();
+        t.pinUrl = pinUrl;
         final WebView w = new WebView(this);
         t.web = w;
 
@@ -226,6 +246,12 @@ public class BrowserActivity extends Activity {
                     t.title = ttl;
                     rebuildTabs();
                 }
+            }
+
+            @Override
+            public void onReceivedIcon(WebView v, Bitmap icon) {
+                t.icon = icon;
+                if (t.pinUrl != null) rebuildTabs();
             }
 
             @Override
@@ -319,6 +345,7 @@ public class BrowserActivity extends Activity {
     private void rebuildTabs() {
         tabRow.removeAllViews();
         for (final Tab t : tabs) {
+            if (t.pinUrl != null) continue;
             boolean sel = t == cur;
             LinearLayout chip = new LinearLayout(this);
             chip.setGravity(Gravity.CENTER_VERTICAL);
@@ -336,6 +363,120 @@ public class BrowserActivity extends Activity {
             x.setOnClickListener(v -> closeTab(t));
             tabRow.addView(chip, Ui.lp(this, -2, -2, 0f, 0, 0, 6, 0));
         }
+        pinRow.removeAllViews();
+        for (final JSONObject pin : pins) pinRow.addView(pinChip(pin), Ui.lp(this, -2, -2, 0f, 0, 0, 6, 0));
+        pinScroll.setVisibility(pins.isEmpty() ? View.GONE : View.VISIBLE);
+        pinBtn.setColorFilter(cur != null && cur.pinUrl != null ? Ui.ACCENT : Ui.FG);
+    }
+
+    // ---------- pinned sites ----------
+    private String pinLabel(JSONObject pin) {
+        String t = pin.optString("title");
+        if (!t.isEmpty()) return t;
+        String h = Uri.parse(pin.optString("url")).getHost();
+        return h == null ? pin.optString("url") : h.replaceFirst("^www\\.", "");
+    }
+
+    private Tab findPinTab(String u) {
+        for (Tab t : tabs) if (u.equals(t.pinUrl)) return t;
+        return null;
+    }
+
+    private View pinChip(final JSONObject pin) {
+        final String u = pin.optString("url");
+        final Tab t = findPinTab(u);
+        boolean sel = t != null && t == cur;
+        LinearLayout chip = new LinearLayout(this);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(sel ? Ui.gradient(this, Ui.ACCENT, Ui.ACCENT_B, 16) : Ui.card(this, Ui.PANEL2, 16));
+        chip.setPadding(dp(8), dp(6), dp(13), dp(6));
+        if (t != null && t.icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(t.icon);
+            chip.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        } else {
+            chip.addView(Ui.avatar(this, pinLabel(pin), u, 22));
+        }
+        TextView lbl = Ui.tv(this, shorten(pinLabel(pin), 12), 12, sel ? 0xFFFFFFFF : (t != null ? Ui.FG : Ui.MUTED), true);
+        lbl.setSingleLine(true);
+        lbl.setPadding(dp(7), 0, 0, 0);
+        chip.addView(lbl);
+        chip.setOnClickListener(v -> openPin(pin));
+        chip.setOnLongClickListener(v -> {
+            pinMenu(pin);
+            return true;
+        });
+        return chip;
+    }
+
+    private void openPin(JSONObject pin) {
+        String u = pin.optString("url");
+        Tab t = findPinTab(u);
+        if (t != null) {
+            selectTab(t);
+            return;
+        }
+        if (tabs.size() >= MAX_TABS) {
+            Toast.makeText(this, "Up to " + MAX_TABS + " tabs. Close one first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        newTab(u, true, u);
+    }
+
+    private void pinMenu(final JSONObject pin) {
+        final String u = pin.optString("url");
+        final Tab t = findPinTab(u);
+        final List<String> items = new ArrayList<>();
+        items.add("Open");
+        if (t != null) items.add("Close tab (stays pinned)");
+        items.add("Unpin");
+        final int last = items.size() - 1;
+        Ui.menu(this, shorten(pinLabel(pin), 40), items.toArray(new String[0]), last, i -> {
+            if (i == 0) openPin(pin);
+            else if (i == last) unpin(u);
+            else if (t != null) closeTab(t);
+        });
+    }
+
+    private void togglePin() {
+        if (cur == null || !Store.validId(accId)) return;
+        if (cur.pinUrl != null) {
+            unpin(cur.pinUrl);
+            return;
+        }
+        String u = cur.web.getUrl();
+        if (u == null || !(u.startsWith("http://") || u.startsWith("https://"))) {
+            Toast.makeText(this, "Open a page first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (JSONObject p : pins) {
+            if (u.equals(p.optString("url"))) {
+                Toast.makeText(this, "Already pinned", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("url", u);
+            o.put("title", "New tab".equals(cur.title) ? "" : cur.title);
+            pins.add(o);
+            Store.savePins(this, accId, pins);
+            cur.pinUrl = u;
+            rebuildTabs();
+            Toast.makeText(this, "Pinned", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't pin: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void unpin(String u) {
+        for (int i = pins.size() - 1; i >= 0; i--) {
+            if (u.equals(pins.get(i).optString("url"))) pins.remove(i);
+        }
+        Store.savePins(this, accId, pins);
+        for (Tab t : tabs) if (u.equals(t.pinUrl)) t.pinUrl = null;
+        rebuildTabs();
+        Toast.makeText(this, "Unpinned", Toast.LENGTH_SHORT).show();
     }
 
     private String shorten(String s, int n) {
@@ -409,7 +550,14 @@ public class BrowserActivity extends Activity {
         if (cur != null && cur.web.canGoBack()) {
             cur.web.goBack();
         } else if (tabs.size() > 1) {
-            closeTab(cur);
+            if (cur.pinUrl != null) {
+                Tab alt = null;
+                for (Tab t : tabs) if (t != cur && t.pinUrl == null) { alt = t; break; }
+                if (alt == null) for (Tab t : tabs) if (t != cur) { alt = t; break; }
+                selectTab(alt);
+            } else {
+                closeTab(cur);
+            }
         } else {
             Toast.makeText(this, "Use \"Save & close\" to exit", Toast.LENGTH_SHORT).show();
         }
