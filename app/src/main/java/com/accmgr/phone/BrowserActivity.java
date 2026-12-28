@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -49,6 +50,7 @@ import java.util.List;
 
 public class BrowserActivity extends Activity {
     private static final int MAX_TABS = 8;
+    private static final int REQ_FILE = 61;
 
     private static class Tab {
         WebView web;
@@ -67,6 +69,7 @@ public class BrowserActivity extends Activity {
     private EditText url;
     private ProgressBar progress;
     private boolean closing = false;
+    private ValueCallback<Uri[]> fileCb;
     private boolean saveHistory = true;
     private String accId, accName;
 
@@ -246,6 +249,21 @@ public class BrowserActivity extends Activity {
                     t.title = ttl;
                     rebuildTabs();
                 }
+            }
+
+            // Upload buttons on websites: opens the phone's gallery / file picker
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                try {
+                    startActivityForResult(Intent.createChooser(params.createIntent(), "Choose file"), REQ_FILE);
+                } catch (Exception e) {
+                    fileCb = null;
+                    cb.onReceiveValue(null);
+                    Toast.makeText(BrowserActivity.this, "No file picker found", Toast.LENGTH_SHORT).show();
+                }
+                return true;
             }
 
             @Override
@@ -564,8 +582,24 @@ public class BrowserActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_FILE || fileCb == null) return;
+        Uri[] result = null;
+        if (res == RESULT_OK && data != null) {
+            result = WebChromeClient.FileChooserParams.parseResult(res, data);
+        }
+        fileCb.onReceiveValue(result);
+        fileCb = null;
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (fileCb != null) {
+            fileCb.onReceiveValue(null);
+            fileCb = null;
+        }
         try {
             CookieManager.getInstance().flush();
         } catch (Exception ignored) {
