@@ -34,14 +34,18 @@ import java.util.Locale;
 final class Ui {
     private Ui() {}
 
-    // Palette: deep midnight surfaces, violet -> blue accent
-    static final int BG = 0xFF0A0A10, PANEL = 0xFF14141D, PANEL2 = 0xFF1C1C28, BORDER = 0xFF262636,
-            FG = 0xFFF3F3F8, MUTED = 0xFF8C8CA6, ACCENT = 0xFF7B5CFF, ACCENT_B = 0xFF4C8DFF,
-            GREEN = 0xFF34D399, DANGER = 0xFFFF5C7A, WARN = 0xFFFFB84D;
+    // Palette: ink navy surfaces, champagne gold accent
+    static final int BG = 0xFF0B0E15, PANEL = 0xFF131926, PANEL2 = 0xFF1C2434, BORDER = 0xFF2A3348,
+            FG = 0xFFF5F2EA, MUTED = 0xFF98A0B3, ACCENT = 0xFFE6C47C, ACCENT_B = 0xFFC09550,
+            ON_ACCENT = 0xFF1C1405, GREEN = 0xFF4FD1A5, DANGER = 0xFFFF6B7D, WARN = 0xFFF2A65A;
 
     private static final int[][] AVATARS = {
-            {0xFF7B5CFF, 0xFF4C8DFF}, {0xFFFF6B9A, 0xFFFF9A5C}, {0xFF22C1A5, 0xFF3BA0FF},
-            {0xFFB05CFF, 0xFFFF5CA8}, {0xFFFFB347, 0xFFFF6B5C}, {0xFF4CD0FF, 0xFF7B5CFF}};
+            {0xFF2F5D8C, 0xFF1B3658}, {0xFF8C3F5B, 0xFF57233A}, {0xFF1F7A68, 0xFF0F4A40},
+            {0xFF5E4A9C, 0xFF382B66}, {0xFF9A5A2E, 0xFF62361A}, {0xFF3F6F7C, 0xFF24444E}};
+
+    static Typeface display() {
+        return Typeface.create(Typeface.SERIF, Typeface.BOLD);
+    }
 
     interface Ok { boolean run(); }
     interface Pick { void pick(int index); }
@@ -108,7 +112,7 @@ final class Ui {
             b.setTextColor(0xFFFFFFFF);
             b.setBackground(ripple(c, gradient(c, 0xFFFF5C7A, 0xFFFF7A5C, 14), 14));
         } else if (primary) {
-            b.setTextColor(0xFFFFFFFF);
+            b.setTextColor(ON_ACCENT);
             b.setBackground(ripple(c, gradient(c, ACCENT, ACCENT_B, 14), 14));
         } else {
             b.setTextColor(FG);
@@ -153,7 +157,8 @@ final class Ui {
         int h = Math.abs((id == null ? "" : id).hashCode());
         int[] cols = AVATARS[h % AVATARS.length];
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
-        g.setShape(GradientDrawable.OVAL);
+        g.setCornerRadius(dp(c, Math.round(sizeDp * 0.32f)));
+        g.setStroke(Math.max(1, dp(c, 1)), 0x40E6C47C);
         TextView t = new TextView(c);
         String n = name == null ? "" : name.trim();
         t.setText(n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase(Locale.getDefault()));
@@ -175,7 +180,11 @@ final class Ui {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(card(c, PANEL, 24));
         box.setPadding(dp(c, 22), dp(c, 22), dp(c, 22), dp(c, 14));
-        if (title != null) box.addView(tv(c, title, 19, FG, true));
+        if (title != null) {
+            TextView h = tv(c, title, 20, FG, true);
+            h.setTypeface(display());
+            box.addView(h);
+        }
         if (msg != null) {
             TextView m = tv(c, msg, 14, MUTED, false);
             m.setLineSpacing(0, 1.18f);

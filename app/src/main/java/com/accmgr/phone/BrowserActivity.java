@@ -57,6 +57,8 @@ public class BrowserActivity extends Activity {
         String title = "New tab";
         String pinUrl;      // set when this tab belongs to a pinned site
         Bitmap icon;
+        boolean desktop;
+        String mobileUa;
     }
 
     private final List<Tab> tabs = new ArrayList<>();
@@ -72,6 +74,12 @@ public class BrowserActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private boolean saveHistory = true;
     private String accId, accName;
+    private ImageView backBtn, fwdBtn;
+    private LinearLayout findBar;
+    private EditText findText;
+    private TextView findCount;
+    private View fullView;
+    private WebChromeClient.CustomViewCallback fullCb;
 
     private int dp(int v) { return Ui.dp(this, v); }
 
@@ -164,8 +172,49 @@ public class BrowserActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         root.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
 
+        // ----- find in page -----
+        findBar = new LinearLayout(this);
+        findBar.setGravity(Gravity.CENTER_VERTICAL);
+        findBar.setBackgroundColor(Ui.PANEL);
+        findBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        findText = Ui.field(this, "Find in page");
+        findBar.addView(findText, Ui.lp(this, 0, -2, 1f, 0, 0, 8, 0));
+        findCount = Ui.tv(this, "", 12, Ui.MUTED, false);
+        findBar.addView(findCount, Ui.lp(this, -2, -2, 0f, 0, 0, 4, 0));
+        findBar.addView(textKey("\u2191", v -> { if (cur != null) cur.web.findNext(false); }));
+        findBar.addView(textKey("\u2193", v -> { if (cur != null) cur.web.findNext(true); }));
+        findBar.addView(textKey("\u00D7", v -> closeFind()));
+        findBar.setVisibility(View.GONE);
+        root.addView(findBar);
+        findText.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b2, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b2, int d) {}
+            public void afterTextChanged(android.text.Editable e) {
+                if (cur != null) cur.web.findAllAsync(e.toString());
+            }
+        });
+
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // ----- bottom navigation -----
+        LinearLayout nav = new LinearLayout(this);
+        nav.setBackgroundColor(Ui.PANEL);
+        nav.setPadding(dp(8), dp(4), dp(8), dp(4));
+        backBtn = navKey(nav, R.drawable.ic_back, "Back", v -> {
+            if (cur != null && cur.web.canGoBack()) cur.web.goBack();
+        });
+        fwdBtn = navKey(nav, R.drawable.ic_forward, "Forward", v -> {
+            if (cur != null && cur.web.canGoForward()) cur.web.goForward();
+        });
+        navKey(nav, R.drawable.ic_home, "Home", v -> {
+            if (cur != null) cur.web.loadUrl("https://www.google.com");
+        });
+        navKey(nav, R.drawable.ic_reload, "Reload", v -> {
+            if (cur != null) cur.web.reload();
+        });
+        navKey(nav, R.drawable.ic_more, "More", v -> moreMenu());
+        root.addView(nav);
         setContentView(root);
 
         CookieManager.getInstance().setAcceptCookie(true);
@@ -217,15 +266,37 @@ public class BrowserActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportMultipleWindows(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
         // Remove the WebView marker so sign-in pages (e.g. Google) behave like normal Chrome
         s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        t.mobileUa = s.getUserAgentString();
+        w.setDownloadListener((du, ua, cd, mime, len) -> askDownload(du, ua, cd, mime, len));
+        w.setFindListener((active, count, done) -> {
+            if (t == cur) findCount.setText(count == 0 ? "0" : (active + 1) + "/" + count);
+        });
 
         w.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
-                return !(u.startsWith("http://") || u.startsWith("https://"));
+                if (u.startsWith("http://") || u.startsWith("https://")) return false;
+                String sc = r.getUrl().getScheme();
+                if (r.hasGesture() && sc != null
+                        && (sc.equals("tel") || sc.equals("mailto") || sc.equals("sms") || sc.equals("geo"))) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
+                    } catch (Exception e) {
+                        Toast.makeText(BrowserActivity.this, "No app can open this link", Toast.LENGTH_SHORT).show();
+                    }
+                }
+                return true;
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String u, boolean reload) {
+                updateNav();
             }
 
             @Override
@@ -235,6 +306,7 @@ public class BrowserActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String u) {
+                updateNav();
                 if (saveHistory && !closing && u != null
                         && (u.startsWith("http://") || u.startsWith("https://"))) {
                     Store.addHistory(BrowserActivity.this, accId, v.getTitle(), u);
@@ -257,13 +329,37 @@ public class BrowserActivity extends Activity {
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
                 try {
-                    startActivityForResult(Intent.createChooser(params.createIntent(), "Choose file"), REQ_FILE);
+                    Intent pick = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    startActivityForResult(Intent.createChooser(pick, "Choose file"), REQ_FILE);
                 } catch (Exception e) {
                     fileCb = null;
                     cb.onReceiveValue(null);
                     Toast.makeText(BrowserActivity.this, "No file picker found", Toast.LENGTH_SHORT).show();
                 }
                 return true;
+            }
+
+            // Full screen video
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (fullView != null) {
+                    cb.onCustomViewHidden();
+                    return;
+                }
+                fullView = view;
+                fullCb = cb;
+                view.setBackgroundColor(0xFF000000);
+                ((ViewGroup) getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(-1, -1));
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitFullScreen();
             }
 
             @Override
@@ -343,7 +439,9 @@ public class BrowserActivity extends Activity {
         String u = t.web.getUrl();
         url.setText(u == null || u.equals("about:blank") ? "" : u);
         progress.setVisibility(View.INVISIBLE);
+        if (findBar.getVisibility() == View.VISIBLE) closeFind();
         rebuildTabs();
+        updateNav();
     }
 
     private void closeTab(Tab t) {
@@ -371,9 +469,9 @@ public class BrowserActivity extends Activity {
                     ? Ui.gradient(this, Ui.ACCENT, Ui.ACCENT_B, 18)
                     : Ui.card(this, Ui.PANEL2, 18));
             chip.setPadding(dp(14), dp(7), dp(4), dp(7));
-            TextView lbl = Ui.tv(this, shorten(t.title, 14), 13, sel ? 0xFFFFFFFF : Ui.FG, false);
+            TextView lbl = Ui.tv(this, shorten(t.title, 14), 13, sel ? Ui.ON_ACCENT : Ui.FG, false);
             lbl.setSingleLine(true);
-            TextView x = Ui.tv(this, "\u00D7", 18, sel ? 0xFFFFFFFF : Ui.MUTED, false);
+            TextView x = Ui.tv(this, "\u00D7", 18, sel ? Ui.ON_ACCENT : Ui.MUTED, false);
             x.setPadding(dp(10), 0, dp(10), 0);
             chip.addView(lbl);
             chip.addView(x);
@@ -415,7 +513,7 @@ public class BrowserActivity extends Activity {
         } else {
             chip.addView(Ui.avatar(this, pinLabel(pin), u, 22));
         }
-        TextView lbl = Ui.tv(this, shorten(pinLabel(pin), 12), 12, sel ? 0xFFFFFFFF : (t != null ? Ui.FG : Ui.MUTED), true);
+        TextView lbl = Ui.tv(this, shorten(pinLabel(pin), 12), 12, sel ? Ui.ON_ACCENT : (t != null ? Ui.FG : Ui.MUTED), true);
         lbl.setSingleLine(true);
         lbl.setPadding(dp(7), 0, 0, 0);
         chip.addView(lbl);
@@ -536,6 +634,117 @@ public class BrowserActivity extends Activity {
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
     }
 
+    // ---------- bottom bar, menu, downloads ----------
+    private ImageView navKey(LinearLayout nav, int res, String label, View.OnClickListener l) {
+        ImageView v = new ImageView(this);
+        v.setImageResource(res);
+        v.setColorFilter(Ui.FG);
+        v.setContentDescription(label);
+        v.setPadding(0, dp(11), 0, dp(11));
+        v.setBackground(Ui.ripple(this, Ui.rounded(this, 0, 14), 14));
+        v.setOnClickListener(l);
+        nav.addView(v, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        return v;
+    }
+
+    private TextView textKey(String label, View.OnClickListener l) {
+        TextView t = Ui.tv(this, label, 20, Ui.FG, false);
+        t.setPadding(dp(10), dp(4), dp(10), dp(4));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void updateNav() {
+        if (cur == null || backBtn == null) return;
+        backBtn.setAlpha(cur.web.canGoBack() ? 1f : 0.3f);
+        fwdBtn.setAlpha(cur.web.canGoForward() ? 1f : 0.3f);
+    }
+
+    private void closeFind() {
+        findText.setText("");
+        findCount.setText("");
+        findBar.setVisibility(View.GONE);
+        for (Tab t : tabs) t.web.clearMatches();
+    }
+
+    private void moreMenu() {
+        if (cur == null) return;
+        final Tab t = cur;
+        String[] items = {"Find in page", t.desktop ? "Mobile site" : "Desktop site",
+                "Share link", "Copy link", "Downloads"};
+        Ui.menu(this, shorten(t.title, 30), items, -1, i -> {
+            String u = t.web.getUrl();
+            if (i == 0) {
+                findBar.setVisibility(View.VISIBLE);
+                findText.requestFocus();
+            } else if (i == 1) {
+                t.desktop = !t.desktop;
+                t.web.getSettings().setUserAgentString(t.desktop
+                        ? t.mobileUa.replaceFirst("\\(Linux;[^)]*\\)", "(X11; Linux x86_64)").replace(" Mobile", "")
+                        : t.mobileUa);
+                t.web.reload();
+            } else if (i == 4) {
+                try {
+                    startActivity(new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS));
+                } catch (Exception e) {
+                    Toast.makeText(this, "No downloads app found", Toast.LENGTH_SHORT).show();
+                }
+            } else if (u != null) {
+                if (i == 3) copyLink(u);
+                else startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, u), "Share link"));
+            }
+        });
+    }
+
+    private void askDownload(final String link, final String ua, String disposition, final String mime, long len) {
+        if (!(link.startsWith("http://") || link.startsWith("https://"))) {
+            Toast.makeText(this, "This kind of download isn't supported", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String name = android.webkit.URLUtil.guessFileName(link, disposition, mime);
+        Ui.confirm(this, "Download file?", name + (len > 0 ? "\n" + Ui.size(len) : ""), "Download", false, () -> {
+            try {
+                android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(link));
+                String cookie = CookieManager.getInstance().getCookie(link);
+                if (cookie != null) r.addRequestHeader("Cookie", cookie);
+                r.addRequestHeader("User-Agent", ua);
+                r.setMimeType(mime);
+                r.setTitle(name);
+                r.setNotificationVisibility(
+                        android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                String dir = android.os.Environment.DIRECTORY_DOWNLOADS;
+                if (android.os.Build.VERSION.SDK_INT >= 29) r.setDestinationInExternalPublicDir(dir, name);
+                else r.setDestinationInExternalFilesDir(this, dir, name);
+                ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                Toast.makeText(this, "Downloading\u2026", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Couldn't download: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void exitFullScreen() {
+        if (fullView == null) return;
+        ((ViewGroup) getWindow().getDecorView()).removeView(fullView);
+        fullView = null;
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        if (fullCb != null) fullCb.onCustomViewHidden();
+        fullCb = null;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        Lock.guard(this);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Lock.paused(this);
+    }
+
     // ---------- navigation / close ----------
     private void goUrl() {
         String u = url.getText().toString().trim();
@@ -565,7 +774,11 @@ public class BrowserActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (cur != null && cur.web.canGoBack()) {
+        if (fullView != null) {
+            exitFullScreen();
+        } else if (findBar.getVisibility() == View.VISIBLE) {
+            closeFind();
+        } else if (cur != null && cur.web.canGoBack()) {
             cur.web.goBack();
         } else if (tabs.size() > 1) {
             if (cur.pinUrl != null) {
@@ -587,7 +800,13 @@ public class BrowserActivity extends Activity {
         if (req != REQ_FILE || fileCb == null) return;
         Uri[] result = null;
         if (res == RESULT_OK && data != null) {
-            result = WebChromeClient.FileChooserParams.parseResult(res, data);
+            ClipData many = data.getClipData();
+            if (many != null && many.getItemCount() > 0) {
+                result = new Uri[many.getItemCount()];
+                for (int i = 0; i < result.length; i++) result[i] = many.getItemAt(i).getUri();
+            } else {
+                result = WebChromeClient.FileChooserParams.parseResult(res, data);
+            }
         }
         fileCb.onReceiveValue(result);
         fileCb = null;

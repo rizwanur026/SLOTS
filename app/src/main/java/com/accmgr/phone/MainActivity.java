@@ -48,12 +48,16 @@ public class MainActivity extends Activity {
     private final List<JSONObject> shown = new ArrayList<>();
     private volatile boolean busy = false;
     private String pendingUrl;
+    private int filter = 0; // 0 all, 1 favourites, 2 signed in
+    private int matchCount = 0;
+    private final TextView[] chips = new TextView[3];
 
     private int dp(int v) { return Ui.dp(this, v); }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (b == null) Lock.lockNow(this);
         sp = getSharedPreferences("cfg", MODE_PRIVATE);
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
@@ -72,16 +76,55 @@ public class MainActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo);
-        head.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
-        LinearLayout tcol = new LinearLayout(this);
-        tcol.setOrientation(LinearLayout.VERTICAL);
-        tcol.addView(Ui.tv(this, "Slots", 26, Ui.FG, true));
-        sub = Ui.tv(this, "", 12, Ui.MUTED, false);
-        tcol.addView(sub);
-        head.addView(tcol, Ui.lp(this, 0, -2, 1f, 14, 0, 8, 0));
+        head.addView(logo, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView title = Ui.tv(this, "Slots", 28, Ui.FG, true);
+        title.setTypeface(Ui.display());
+        head.addView(title, Ui.lp(this, 0, -2, 1f, 12, 0, 8, 0));
+        ImageView lockBtn = Ui.iconButton(this, R.drawable.ic_lock, 44);
+        head.addView(lockBtn, Ui.lp(this, dp(44), dp(44), 0f, 0, 0, 8, 0));
         ImageView setBtn = Ui.iconButton(this, R.drawable.ic_settings, 44);
         head.addView(setBtn);
-        root.addView(head, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 16));
+        root.addView(head, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 14));
+        lockBtn.setOnClickListener(v -> {
+            if (Lock.enabled(this)) {
+                Lock.lockNow(this);
+                Lock.guard(this);
+            } else {
+                startActivity(new Intent(this, SettingsActivity.class));
+                Toast.makeText(this, "Set a PIN under App lock", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        // ----- vault card -----
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable hb = Ui.gradient(this, 0xFF232C42, 0xFF121724, 22);
+        hb.setStroke(Math.max(1, dp(1)), 0x66E6C47C);
+        hero.setBackground(hb);
+        hero.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView ht = Ui.tv(this, "Your private vault", 20, Ui.ACCENT, true);
+        ht.setTypeface(Ui.display());
+        hero.addView(ht);
+        sub = Ui.tv(this, "", 13, Ui.MUTED, false);
+        hero.addView(sub, Ui.lp(this, -2, -2, 0f, 0, 4, 0, 0));
+        root.addView(hero, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 12));
+
+        // ----- filters -----
+        LinearLayout fr = new LinearLayout(this);
+        String[] fl = {"All", "Favorites", "Signed in"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            chips[i] = Ui.tv(this, fl[i], 13, Ui.FG, true);
+            chips[i].setGravity(Gravity.CENTER);
+            chips[i].setPadding(0, dp(9), 0, dp(9));
+            chips[i].setOnClickListener(v -> {
+                filter = idx;
+                page = 0;
+                applyFilter();
+            });
+            fr.addView(chips[i], Ui.lp(this, 0, -2, 1f, i == 0 ? 0 : 8, 0, 0, 0));
+        }
+        root.addView(fr, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
 
         // ----- page bar (left) + search icon (right) -----
         bar = new LinearLayout(this);
@@ -143,7 +186,7 @@ public class MainActivity extends Activity {
 
         // ----- banners -----
         linkBar = banner(Ui.ACCENT, Ui.ACCENT_B);
-        pendingBar = banner(0xFFFFA63D, 0xFFFF7A5C);
+        pendingBar = banner(0xFFFFC078, 0xFFF2945A);
         root.addView(linkBar, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
         root.addView(pendingBar, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
         linkBar.setOnClickListener(v -> {
@@ -212,8 +255,8 @@ public class MainActivity extends Activity {
         fab.setBackground(Ui.ripple(this, Ui.gradient(this, Ui.ACCENT, Ui.ACCENT_B, 28), 28));
         fab.setPadding(dp(18), dp(14), dp(22), dp(14));
         fab.setElevation(dp(8));
-        fab.addView(Ui.icon(this, R.drawable.ic_add, 0xFFFFFFFF, 22));
-        TextView ft = Ui.tv(this, "New account", 15, 0xFFFFFFFF, true);
+        fab.addView(Ui.icon(this, R.drawable.ic_add, Ui.ON_ACCENT, 22));
+        TextView ft = Ui.tv(this, "New account", 15, Ui.ON_ACCENT, true);
         ft.setPadding(dp(8), 0, 0, 0);
         fab.addView(ft);
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
@@ -244,7 +287,7 @@ public class MainActivity extends Activity {
 
     private TextView banner(int c1, int c2) {
         TextView t = new TextView(this);
-        t.setTextColor(0xFFFFFFFF);
+        t.setTextColor(Ui.ON_ACCENT);
         t.setTextSize(13);
         t.setBackground(Ui.gradient(this, c1, c2, 14));
         t.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -299,6 +342,16 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(10), dp(4), dp(10), dp(4));
             row.addView(chip);
         }
+        final boolean fav = a.optBoolean("fav");
+        TextView star = Ui.tv(c, fav ? "\u2605" : "\u2606", 22, fav ? Ui.ACCENT : Ui.MUTED, false);
+        star.setPadding(dp(10), dp(8), dp(2), dp(8));
+        star.setContentDescription(fav ? "Remove from favorites" : "Add to favorites");
+        star.setFocusable(false);
+        star.setOnClickListener(v -> {
+            Store.setFavorite(c, id, !fav);
+            reload();
+        });
+        row.addView(star);
         return row;
     }
 
@@ -324,6 +377,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        Lock.guard(this);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Lock.paused(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         reload();
@@ -338,7 +403,7 @@ public class MainActivity extends Activity {
         updatePendingUi();
     }
 
-    private int pageCount() { return Math.max(1, (all.size() + PAGE - 1) / PAGE); }
+    private int pageCount() { return Math.max(1, (matchCount + PAGE - 1) / PAGE); }
 
     private boolean searching() { return !search.getText().toString().trim().isEmpty(); }
 
@@ -396,17 +461,29 @@ public class MainActivity extends Activity {
         String q = search.getText().toString().toLowerCase().trim();
         boolean searching = !q.isEmpty();
         shown.clear();
+        List<JSONObject> match = new ArrayList<>();
+        for (JSONObject a : all) {
+            if (filter == 1 && !a.optBoolean("fav")) continue;
+            if (filter == 2 && !Store.hasSession(this, a.optString("id"))) continue;
+            String blob = (a.optString("name") + " " + a.optString("email") + " " + a.optString("tag")).toLowerCase();
+            if (searching && !blob.contains(q)) continue;
+            match.add(a);
+        }
+        matchCount = match.size();
         int pages = pageCount();
         if (page >= pages) page = pages - 1;
         if (page < 0) page = 0;
         if (searching) {
-            for (JSONObject a : all) {
-                String blob = (a.optString("name") + " " + a.optString("email") + " " + a.optString("tag")).toLowerCase();
-                if (blob.contains(q)) shown.add(a);
-            }
+            shown.addAll(match);
         } else {
-            int from = page * PAGE, to = Math.min(all.size(), from + PAGE);
-            for (int i = from; i < to; i++) shown.add(all.get(i));
+            int from = page * PAGE, to = Math.min(match.size(), from + PAGE);
+            for (int i = from; i < to; i++) shown.add(match.get(i));
+        }
+        for (int i = 0; i < 3; i++) {
+            boolean sel = i == filter;
+            chips[i].setTextColor(sel ? Ui.ON_ACCENT : Ui.MUTED);
+            chips[i].setBackground(sel ? Ui.gradient(this, Ui.ACCENT, Ui.ACCENT_B, 14)
+                    : Ui.card(this, Ui.PANEL, 14));
         }
         adapter.notifyDataSetChanged();
 
@@ -435,6 +512,12 @@ public class MainActivity extends Activity {
         if (all.isEmpty()) {
             emptyTitle.setText("No accounts yet");
             emptyText.setText("Create an account to keep its login and browsing data safe on this phone.");
+        } else if (filter == 1 && !searching) {
+            emptyTitle.setText("No favorites yet");
+            emptyText.setText("Tap the star on an account to keep it here.");
+        } else if (filter == 2 && !searching) {
+            emptyTitle.setText("No saved logins yet");
+            emptyText.setText("Open an account, sign in, then use Save & close.");
         } else {
             emptyTitle.setText("No matches");
             emptyText.setText("Try a different name, email or label.");
@@ -445,8 +528,10 @@ public class MainActivity extends Activity {
 
     private void resetInfo() {
         int n = all.size();
-        sub.setText(n == 0 ? "Private \u00B7 stored on this phone"
-                : n + (n == 1 ? " account" : " accounts") + " \u00B7 stored on this phone");
+        int signed = 0;
+        for (JSONObject a : all) if (Store.hasSession(this, a.optString("id"))) signed++;
+        sub.setText(n == 0 ? "Everything stays on this phone"
+                : n + (n == 1 ? " account, " : " accounts, ") + signed + " signed in");
     }
 
     private void updatePendingUi() {

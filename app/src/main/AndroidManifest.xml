@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <application
         android:label="Slots"
         android:icon="@mipmap/ic_launcher"
@@ -31,6 +33,11 @@
         </activity>
 
         <activity
+            android:name=".LockActivity"
+            android:launchMode="singleTop"
+            android:exported="false" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false" />
 
@@ -40,7 +47,7 @@
             android:process=":browser"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|smallestScreenSize|screenLayout|uiMode|fontScale|density|locale|layoutDirection" />
 
         <receiver
             android:name=".UpdateReceiver"

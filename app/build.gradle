@@ -30,6 +30,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.stable
+            debuggable false
         }
     }
     compileOptions {

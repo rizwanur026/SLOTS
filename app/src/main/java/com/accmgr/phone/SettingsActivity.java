@@ -31,7 +31,7 @@ public class SettingsActivity extends android.app.Activity {
     private static final int REQ_IMPORT = 41;
     private SharedPreferences sp;
     private TextView cacheSub, updSub;
-    private LinearLayout usageBox;
+    private LinearLayout usageBox, lockBox;
     private boolean usageOpen = false;
     private Store.Usage lastUsage;
 
@@ -58,7 +58,9 @@ public class SettingsActivity extends android.app.Activity {
         ImageView back = Ui.iconButton(this, R.drawable.ic_back, 44);
         back.setOnClickListener(v -> finish());
         head.addView(back);
-        head.addView(Ui.tv(this, "Settings", 24, Ui.FG, true), Ui.lp(this, -2, -2, 0f, 14, 0, 0, 0));
+        TextView st0 = Ui.tv(this, "Settings", 26, Ui.FG, true);
+        st0.setTypeface(Ui.display());
+        head.addView(st0, Ui.lp(this, -2, -2, 0f, 14, 0, 0, 0));
         root.addView(head, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 8));
 
         // ----- Data usage -----
@@ -82,6 +84,12 @@ public class SettingsActivity extends android.app.Activity {
                             Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show();
                         })));
         root.addView(st);
+
+        // ----- App lock -----
+        root.addView(section("APP LOCK"));
+        lockBox = card();
+        root.addView(lockBox);
+        showLock();
 
         // ----- Browsing -----
         root.addView(section("PRIVACY"));
@@ -128,6 +136,86 @@ public class SettingsActivity extends android.app.Activity {
         root.addView(about, Ui.lp(this, -1, -2, 0f, 0, 28, 0, 0));
 
         setContentView(sv);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        Lock.guard(this);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Lock.paused(this);
+    }
+
+    private void showLock() {
+        lockBox.removeAllViews();
+        if (!Lock.enabled(this)) {
+            lockBox.addView(row("Set a PIN", "Ask for a PIN before Slots opens", v -> setPin()));
+            return;
+        }
+        lockBox.addView(row("Change PIN", "Use a different PIN", v -> askPin(this::setPin)));
+        lockBox.addView(divider());
+        if (Lock.biometricAvailable(this)) {
+            lockBox.addView(switchRow("Fingerprint unlock", "Use your fingerprint instead of the PIN",
+                    Lock.biometric(this), on -> Lock.setBiometric(this, on)));
+            lockBox.addView(divider());
+        }
+        lockBox.addView(row("Turn off app lock", "Open Slots without a PIN", v -> askPin(() -> {
+            Lock.disable(this);
+            showLock();
+        })));
+    }
+
+    private EditText pinField(String hint) {
+        EditText e = Ui.field(this, hint);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        return e;
+    }
+
+    private void askPin(final Runnable then) {
+        final EditText p = pinField("Current PIN");
+        Ui.dialog(this, "Enter your PIN", null, p, "Cancel", "Continue", false, () -> {
+            long wait = Lock.waitSeconds(this);
+            if (wait > 0) {
+                p.setError("Try again in " + wait + " s");
+                return false;
+            }
+            if (!Lock.check(this, p.getText().toString())) {
+                p.setError("Wrong PIN");
+                return false;
+            }
+            then.run();
+            return true;
+        });
+    }
+
+    private void setPin() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final EditText a = pinField("New PIN (4 to 8 digits)");
+        final EditText b = pinField("Repeat PIN");
+        box.addView(a, Ui.lp(this, -1, -2, 0f, 0, 0, 0, 10));
+        box.addView(b);
+        Ui.dialog(this, "Set PIN", "If you forget this PIN it can't be recovered. Keep a backup of your accounts.",
+                box, "Cancel", "Save PIN", false, () -> {
+                    String x = a.getText().toString();
+                    if (x.length() < 4) {
+                        a.setError("Use at least 4 digits");
+                        return false;
+                    }
+                    if (!x.equals(b.getText().toString())) {
+                        b.setError("PINs don't match");
+                        return false;
+                    }
+                    Lock.setPin(this, x);
+                    showLock();
+                    Toast.makeText(this, "PIN saved", Toast.LENGTH_SHORT).show();
+                    return true;
+                });
     }
 
     @Override

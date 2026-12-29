@@ -104,7 +104,11 @@ final class Store {
                 } catch (Exception ignored) {
                 }
             }
-            Collections.sort(out, (a, b) -> cmpName(a.optString("name"), b.optString("name")));
+            Collections.sort(out, (a, b) -> {
+                boolean fa = a.optBoolean("fav"), fb = b.optBoolean("fav");
+                if (fa != fb) return fa ? -1 : 1;
+                return cmpName(a.optString("name"), b.optString("name"));
+            });
             return out;
         }
     }
@@ -154,6 +158,17 @@ final class Store {
                 }
             }
             saveAccounts(c, l);
+        }
+    }
+
+    static void setFavorite(Context c, String id, boolean fav) {
+        synchronized (LOCK) {
+            try {
+                List<JSONObject> l = accounts(c);
+                for (JSONObject o : l) if (id.equals(o.optString("id"))) o.put("fav", fav);
+                saveAccounts(c, l);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -558,6 +573,7 @@ final class Store {
                     n.put("name", name);
                     n.put("email", o.optString("email"));
                     n.put("tag", o.optString("tag"));
+                    n.put("fav", o.optBoolean("fav"));
                     n.put("created", o.optLong("created", System.currentTimeMillis()));
                     n.put("last_used", o.optLong("last_used", 0));
                     for (int k = cur.size() - 1; k >= 0; k--) {
